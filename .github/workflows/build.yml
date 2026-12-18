@@ -1,0 +1,77 @@
+name: Build Minecraft Mod (1.16.5)
+
+on:
+  push:
+    branches: [ "**" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Baixar código do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Java 8
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "8"
+
+      - name: Configurar Gradle 7.3.3
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "7.3.3"
+
+      - name: Descompactar o zip do mod
+        id: zip
+        run: |
+          set -o pipefail
+          ZIP=$(ls *.zip 2>/dev/null | head -n 1)
+          if [ -z "$ZIP" ]; then
+            echo "Erro: nenhum .zip encontrado na raiz do repositorio."
+            exit 1
+          fi
+          echo "Usando o zip: $ZIP"
+          rm -rf mod_extraido && mkdir mod_extraido
+          unzip -qo "$ZIP" -d mod_extraido
+          GRADLE_FILE=$(find mod_extraido -maxdepth 2 -name build.gradle | head -n 1)
+          if [ -z "$GRADLE_FILE" ]; then
+            echo "Erro: o zip nao tem build.gradle na raiz."
+            find mod_extraido -maxdepth 3
+            exit 1
+          fi
+          MOD_DIR=$(dirname "$GRADLE_FILE")
+          echo "MOD_DIR=$MOD_DIR" >> "$GITHUB_OUTPUT"
+          echo "Pasta do mod: $MOD_DIR"
+          ls -la "$MOD_DIR"
+
+      - name: Compilar mod (.jar)
+        working-directory: ${{ steps.zip.outputs.MOD_DIR }}
+        run: |
+          java -version
+          gradle --version
+          if [ -f gradlew ]; then chmod +x gradlew; COMANDO=./gradlew; else COMANDO=gradle; fi
+          echo "Usando: $COMANDO"
+          $COMANDO build --no-daemon --stacktrace > build.log 2>&1 || {
+            echo "===== ERRO DO BUILD (copie daqui) ====="
+            grep -v "^\s*at " build.log | grep -v "^\s*$" | grep -n -B3 -A12 -E "What went wrong|Could not|error:|Exception|FAILED" | head -n 150
+            echo "===== FIM DO ERRO ====="
+            exit 1
+          }
+
+      - name: Guardar log do build
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: "mod_extraido/**/build.log"
+          if-no-files-found: ignore
+
+      - name: Guardar .jar para download
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghoulmod-jar
+          path: "mod_extraido/**/build/libs/*.jar"
+          if-no-files-found: error
